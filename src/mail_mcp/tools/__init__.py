@@ -69,7 +69,10 @@ _ATTACH_FROM_SCHEMA: dict = {
             },
             "url": {
                 "type": "string",
-                "description": "url: https link the server downloads (e.g. a share link).",
+                "description": (
+                    "url: https link the server downloads (e.g. a share link or a "
+                    "File-Relay download_url from get_attachment of another mailbox)."
+                ),
             },
             "filename": {
                 "type": "string",
@@ -259,6 +262,60 @@ def _pick(names: list[str], filename: str | None) -> str | None:
     if filename:
         return filename if filename in names else None
     return names[0] if names else None
+
+
+async def _attachment_link(client, folder: str, uid, filename: str, max_downloads) -> dict:
+    """Store one attachment in the File-Relay; return the link fields for get_attachment.
+
+    Without RELAY_INTERN_TOKEN this returns only a hint (no error), so
+    get_attachment keeps working as a metadata tool.
+    """
+    from ..transfer import RelayNotConfigured, _get_cfg, relay_ablegen
+
+    if not _get_cfg().relay_enabled:
+        return {
+            "link_hint": (
+                "No download link: File-Relay not configured (RELAY_INTERN_TOKEN). "
+                "Use transfer_to_paperless / transfer_to_hero or include_data for small files."
+            )
+        }
+    raw = None
+    content_type = None
+    if _DB_ENABLED:
+        store = get_email_store()
+        if store and uid:
+            try:
+                hit = store.get_attachment_bytes_by_uid(folder, int(uid), filename)
+                if hit:
+                    raw, filename, content_type = hit
+            except Exception:
+                raw = None
+    if raw is None:
+        raw, filename, content_type = client.get_attachment_bytes(
+            folder=folder, uid=uid, filename=filename
+        )
+    try:
+        relay = await relay_ablegen(raw, filename, content_type, max_downloads=max_downloads)
+    except RelayNotConfigured as exc:
+        return {"link_hint": str(exc)}
+    except RuntimeError as exc:
+        # Relay refused (size, type, full) – metadata is still useful.
+        return {"download_url": None, "link_error": str(exc)}
+    n = relay.get("max_downloads", max_downloads)
+    return {
+        "download_url": relay["download_url"],
+        "expires_in_seconds": relay.get("expires_in_seconds"),
+        "max_downloads": n,
+        "sha256": relay.get("sha256"),
+        "link_hint": (
+            f"Pass download_url on instead of the file (valid for {n} download(s), "
+            f"expires in {relay.get('expires_in_seconds')} s): Paperless "
+            "post_document(url=…), Nextcloud upload_from_url(url=…), HERO "
+            "hero_upload_document(source_url=…), or attach_from "
+            "[{source:'url', url:…}] in another mailbox. Do not open it yourself – "
+            "every fetch uses up a download."
+        ),
+    }
 
 
 async def _attachment_text(
@@ -777,11 +834,18 @@ def get_imap_tools() -> list[Tool]:
         Tool(
             name="get_attachment",
             description=(
-                "Fetch attachment metadata (filename, content_type, size). "
-                "By default returns metadata only – no binary data – to avoid "
-                "filling the context window. Set include_data=true only for small "
-                f"files (≤ {_transfer_cfg.attachment_max_size_kb} KB). "
-                "For larger files use transfer_to_paperless or transfer_to_hero. To READ "
+                "Fetch attachment metadata (filename, content_type, size) and, by "
+                "default (as_link=true), a short-lived download link: the server "
+                "stores the file in the central File-Relay and returns download_url, "
+                "expires_in_seconds and sha256 – no binary data in the context. Pass "
+                "the link on instead of the file: Paperless post_document(url=…), "
+                "Nextcloud upload_from_url(url=…), HERO hero_upload_document"
+                "(source_url=…) or attach_from [{source:'url', url:…}] of another "
+                "mailbox. Each link is valid for max_downloads fetches (default 1). "
+                "If the relay is not configured, only metadata and a hint are "
+                "returned. Set include_data=true only for small files "
+                f"(≤ {_transfer_cfg.attachment_max_size_kb} KB). "
+                "transfer_to_paperless / transfer_to_hero upload directly. To READ "
                 "a document's content use get_attachment_text instead." + _READ_ONLY_NOTE
             ),
             input_schema={
@@ -811,6 +875,21 @@ def get_imap_tools() -> list[Tool]:
                             "Default: false."
                         ),
                         "default": False,
+                    },
+                    "as_link": {
+                        "type": "boolean",
+                        "description": (
+                            "Store the attachment in the File-Relay and return a "
+                            "short-lived download_url. Default: true."
+                        ),
+                        "default": True,
+                    },
+                    "max_downloads": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3,
+                        "description": "How often the link may be fetched (1–3, default 1).",
+                        "default": 1,
                     },
                 },
                 "required": ["uid"],
@@ -1515,32 +1594,38 @@ async def handle_imap_tool(name: str, arguments: dict) -> list[TextContent]:
         uid = arguments.get("uid")
         filename = arguments.get("filename")
         include_data = arguments.get("include_data", False)
+        as_link = arguments.get("as_link", True)
+        max_downloads = arguments.get("max_downloads", 1)
 
+        result = None
         # DB-first: serve from local cache when available
         if _DB_ENABLED:
             store = get_email_store()
             if store and uid:
                 try:
-                    db_result = store.get_attachment_by_uid(
+                    result = store.get_attachment_by_uid(
                         folder=folder,
                         uid=int(uid),
                         filename=filename,
                         include_data=include_data,
                         max_size_bytes=_ATTACHMENT_MAX_BYTES,
                     )
-                    if db_result is not None:
-                        return [TextContent(type="text", text=str(db_result))]
                 except Exception:
-                    pass  # Fall back to live IMAP
+                    result = None  # Fall back to live IMAP
 
         # Live IMAP fallback
-        result = client.get_attachment(
-            folder=folder,
-            uid=uid,
-            filename=filename,
-            include_data=include_data,
-            max_size_bytes=_ATTACHMENT_MAX_BYTES,
-        )
+        if result is None:
+            result = client.get_attachment(
+                folder=folder,
+                uid=uid,
+                filename=filename,
+                include_data=include_data,
+                max_size_bytes=_ATTACHMENT_MAX_BYTES,
+            )
+        if as_link:
+            result.update(
+                await _attachment_link(client, folder, uid, result["filename"], max_downloads)
+            )
         return [TextContent(type="text", text=str(result))]
 
     elif name == "transfer_to_paperless":

@@ -75,6 +75,11 @@ class TransferConfig:
         NEXTCLOUD_USER          – Nextcloud user (WebDAV files root)
         NEXTCLOUD_PASSWORD      – Nextcloud app password
         ATTACH_FROM_MAX_MB      – Total size limit for attach_from downloads (default: 20)
+        RELAY_INTERN_URL        – File-Relay im Docker-Netz (default: http://file-relay:8000)
+        RELAY_INTERN_TOKEN      – Token für POST /intern/ablegen (RELAY_INTERN_TOKEN_FILE
+                                  lädt der env-secrets-Entrypoint); ohne Token keine Links
+        RELAY_PUBLIC_HOST       – Öffentlicher Relay-Host (default: relay.bay-ram.de);
+                                  attach_from-URLs auf diesen Host werden intern abgeholt
     """
 
     paperless_url: str = ""
@@ -87,6 +92,9 @@ class TransferConfig:
     nextcloud_user: str = ""
     nextcloud_password: str = ""
     attach_from_max_mb: int = 20
+    relay_intern_url: str = "http://file-relay:8000"
+    relay_intern_token: str = ""
+    relay_public_host: str = "relay.bay-ram.de"
 
     @classmethod
     def from_env(cls) -> "TransferConfig":
@@ -107,7 +115,16 @@ class TransferConfig:
             nextcloud_user=os.getenv("NEXTCLOUD_USER", ""),
             nextcloud_password=os.getenv("NEXTCLOUD_PASSWORD", ""),
             attach_from_max_mb=int(os.getenv("ATTACH_FROM_MAX_MB", "20")),
+            relay_intern_url=(
+                os.getenv("RELAY_INTERN_URL", "").strip().rstrip("/") or "http://file-relay:8000"
+            ),
+            relay_intern_token=os.getenv("RELAY_INTERN_TOKEN", "").strip(),
+            relay_public_host=os.getenv("RELAY_PUBLIC_HOST", "relay.bay-ram.de").strip().lower(),
         )
+
+    @property
+    def relay_enabled(self) -> bool:
+        return bool(self.relay_intern_url and self.relay_intern_token)
 
     @property
     def paperless_enabled(self) -> bool:

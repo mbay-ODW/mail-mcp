@@ -28,6 +28,15 @@ services:
       - EMAIL_DB_PATH=/data/mail.db
       - EMAIL_DB_SYNC_INTERVAL=${EMAIL_DB_SYNC_INTERVAL:-300}
       - EMAIL_DB_SYNC_DAYS=${EMAIL_DB_SYNC_DAYS:-90}
+      # File-Relay: get_attachment liefert kurzlebige Links statt Base64,
+      # attach_from holt Relay-Links intern ab. Token-Datei liegt unter
+      # /mnt/apps/secrets/file-relay/intern_token (dasselbe Token wie im Relay);
+      # der env-secrets-Entrypoint lädt RELAY_INTERN_TOKEN_FILE.
+      - RELAY_INTERN_URL=${RELAY_INTERN_URL:-http://file-relay:8000}
+      - RELAY_INTERN_TOKEN_FILE=/run/secrets/relay_intern_token
+      - RELAY_PUBLIC_HOST=${RELAY_PUBLIC_HOST:-relay.bay-ram.de}
+    secrets:
+      - relay_intern_token
     volumes:
       - mail-geb-db:/data
     expose:
@@ -50,6 +59,10 @@ services:
       - "traefik.http.services.mail-geb-mcp-svc.loadbalancer.server.port=8000"
     networks:
       - traefik
+
+secrets:
+  relay_intern_token:
+    file: /mnt/apps/secrets/file-relay/intern_token
 
 volumes:
   mail-geb-db:

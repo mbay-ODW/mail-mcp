@@ -75,6 +75,26 @@ in the body is not added twice. Without signature files no signature is added.
 `{"source":"nextcloud","path":"Projekte/x/FUE.pdf"}`,
 `{"source":"url","url":"https://…"}` (https only, public hosts only, no redirects).
 
+### File-Relay (links instead of base64)
+
+`get_attachment` stores the attachment in the central File-Relay by default
+(`as_link=true`, `max_downloads` 1–3) and returns `download_url`,
+`expires_in_seconds` and `sha256`. The link is passed on to other tools
+(Paperless `post_document(url=…)`, Nextcloud `upload_from_url`, HERO
+`source_url`, `attach_from` url of another mailbox) – the file never passes
+through the chat. Without a token `get_attachment` returns metadata plus a
+hint, as before. `include_data` still works for small files.
+
+`attach_from` URLs whose host is `RELAY_PUBLIC_HOST` are fetched inside the
+Docker network from `RELAY_INTERN_URL` (same path, http); only for this host
+the public-address check is skipped. All other hosts are unchanged.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `RELAY_INTERN_URL` | File-Relay in the Docker network | `http://file-relay:8000` |
+| `RELAY_INTERN_TOKEN` | Token for `POST /intern/ablegen`; in Docker `RELAY_INTERN_TOKEN_FILE=/run/secrets/relay_intern_token` with the secret file `/mnt/apps/secrets/file-relay/intern_token` (loaded by the `env-secrets` entrypoint). Without it no links | - |
+| `RELAY_PUBLIC_HOST` | Public relay host; links to it are fetched internally | `relay.bay-ram.de` |
+
 `send_draft(uid)` sends a stored draft as-is, files a copy in Sent and deletes the draft.
 
 ### Example

@@ -425,13 +425,43 @@ def _check_public_https(url: str) -> str:
     return parts.path
 
 
-async def download_from_url(url: str, budget: _Budget) -> dict[str, Any]:
-    from urllib.parse import unquote
+def _relay_intern_url(url: str) -> str | None:
+    """Map a public File-Relay link to the relay inside the Docker network.
 
-    path = _check_public_https(url)
+    Returns ``{RELAY_INTERN_URL}{path}[?query]`` when the URL is https and its
+    host is ``RELAY_PUBLIC_HOST``, else ``None``. The relay host resolves to a
+    private address internally, so only this exact case bypasses the
+    public-address check in :func:`_check_public_https`.
+    """
+    from urllib.parse import urlsplit
+
+    cfg = _get_cfg()
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not cfg.relay_public_host or host != cfg.relay_public_host:
+        return None
+    if parts.port not in (None, 443):
+        return None
+    intern = f"{cfg.relay_intern_url}{parts.path or '/'}"
+    if parts.query:
+        intern += f"?{parts.query}"
+    return intern
+
+
+async def download_from_url(url: str, budget: _Budget) -> dict[str, Any]:
+    from urllib.parse import unquote, urlsplit
+
+    intern = _relay_intern_url(url)
+    if intern is not None:
+        # File-Relay link: fetched over the Docker network, not via Cloudflare.
+        path = urlsplit(url).path
+        fetch_url = intern
+    else:
+        path = _check_public_https(url)
+        fetch_url = url
     # Redirects are not followed: each hop would need the same host check.
     async with httpx.AsyncClient(timeout=120, follow_redirects=False) as client:
-        data, headers = await _stream_download(client, url, budget, f"URL {url}")
+        data, headers = await _stream_download(client, fetch_url, budget, f"URL {url}")
     filename = _filename_from_disposition(headers.get("content-disposition"))
     if not filename:
         filename = unquote(path.rstrip("/").rsplit("/", 1)[-1]) or "download"
@@ -520,7 +550,82 @@ async def resolve_attach_from(
     return resolved
 
 
+class RelayNotConfigured(RuntimeError):
+    """RELAY_INTERN_TOKEN is missing – no links can be created."""
+
+
+_RELAY_ERRORS = {
+    401: "File-Relay lehnt das Token ab (401) – RELAY_INTERN_TOKEN prüfen.",
+    413: "Datei zu groß für den File-Relay (413).",
+    415: "Dateityp vom File-Relay nicht erlaubt (415).",
+    503: "File-Relay ist voll (503) – später erneut versuchen.",
+}
+
+
+async def relay_ablegen(
+    data: bytes,
+    filename: str,
+    content_type: str | None = None,
+    max_downloads: int = 1,
+) -> dict[str, Any]:
+    """Store a file in the central File-Relay and return its short-lived link.
+
+    ``POST {RELAY_INTERN_URL}/intern/ablegen`` (Docker network, Bearer
+    ``RELAY_INTERN_TOKEN``). Returns the relay's JSON: ``upload_id``,
+    ``download_url``, ``filename``, ``mime_type``, ``size_bytes``, ``sha256``,
+    ``expires_in_seconds``, ``max_downloads``.
+
+    Raises:
+        RelayNotConfigured: no token configured.
+        ValueError: max_downloads outside 1–3.
+        RuntimeError: the relay refused the file (size, type, full, token).
+    """
+    cfg = _get_cfg()
+    if not cfg.relay_enabled:
+        raise RelayNotConfigured(
+            "File-Relay nicht konfiguriert – RELAY_INTERN_TOKEN (bzw. "
+            "RELAY_INTERN_TOKEN_FILE) setzen, sonst können keine Links erzeugt werden."
+        )
+    try:
+        max_downloads = int(max_downloads)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"max_downloads muss 1–3 sein, nicht {max_downloads!r}") from exc
+    if not 1 <= max_downloads <= 3:
+        raise ValueError(f"max_downloads muss 1–3 sein, nicht {max_downloads}")
+
+    headers = {"Authorization": f"Bearer {cfg.relay_intern_token}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    params = {"filename": filename, "quelle": "mail-mcp", "max_downloads": str(max_downloads)}
+    async with httpx.AsyncClient(timeout=120) as client:
+        try:
+            resp = await client.post(
+                f"{cfg.relay_intern_url}/intern/ablegen",
+                params=params,
+                headers=headers,
+                content=data,
+            )
+        except httpx.HTTPError as exc:
+            raise RuntimeError(
+                f"File-Relay unter {cfg.relay_intern_url} nicht erreichbar: {exc}"
+            ) from exc
+    if resp.status_code != 201:
+        detail = _RELAY_ERRORS.get(resp.status_code, f"File-Relay antwortet {resp.status_code}.")
+        body = resp.text.strip()[:200]
+        raise RuntimeError(f"{detail} {body}".strip())
+    result = resp.json()
+    logging.info(
+        "File-Relay: abgelegt filename=%s size=%d upload_id=%s",
+        filename,
+        len(data),
+        result.get("upload_id"),
+    )
+    return result
+
+
 __all__ = [
+    "RelayNotConfigured",
+    "relay_ablegen",
     "upload_to_paperless",
     "upload_to_hero",
     "download_from_paperless",
