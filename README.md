@@ -120,6 +120,15 @@ export SMTP_SSL=true
 
 > **Note**: For Gmail, you need to use an [App Password](https://support.google.com/accounts/answer/185833).
 
+### HTTP Authentication (`MCP_TRANSPORT=sse`)
+
+Requests need `Authorization: Bearer <token>`: either the static `MCP_API_KEY` or an OAuth access
+token checked by OIDC introspection (`OIDC_INTROSPECTION_URL`, `OIDC_CLIENT_ID`,
+`OIDC_CLIENT_SECRET`). A token is accepted only if the issuer reports it as active **and** it was
+issued to this server's own client (`OIDC_CLIENT_ID`). Tokens of other clients of the same issuer
+and refresh tokens get a 401. `OIDC_ALLOWED_CLIENT_IDS` (comma separated) replaces that default
+with your own list. Without any credentials the server refuses to start.
+
 ## Usage
 
 ### As MCP Server
