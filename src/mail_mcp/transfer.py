@@ -5,6 +5,7 @@ passing base64 through Claude's context window.
 """
 
 import logging
+import os
 from typing import Any
 
 import httpx
@@ -472,6 +473,27 @@ async def download_from_url(url: str, budget: _Budget) -> dict[str, Any]:
     }
 
 
+def _check_source_allowed(entry: dict[str, Any]) -> None:
+    """Optional limits: ``ATTACH_SOURCES`` and ``ATTACH_NEXTCLOUD_ROOTS`` (comma lists)."""
+    source = (entry.get("source") or "").lower()
+    sources = [s.strip().lower() for s in os.getenv("ATTACH_SOURCES", "").split(",") if s.strip()]
+    if sources and source not in sources:
+        raise ValueError(
+            f"attach_from: Quelle {source!r} ist nicht freigegeben ({', '.join(sources)})"
+        )
+    roots = [
+        r.strip().strip("/")
+        for r in os.getenv("ATTACH_NEXTCLOUD_ROOTS", "").split(",")
+        if r.strip().strip("/")
+    ]
+    if source == "nextcloud" and roots:
+        path = str(entry.get("path") or "").strip().lstrip("/")
+        if not any(path.startswith(f"{root}/") for root in roots):
+            raise ValueError(
+                f"attach_from[nextcloud]: nur aus diesen Ordnern erlaubt: {', '.join(roots)}"
+            )
+
+
 async def resolve_attach_from(
     items: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
@@ -497,6 +519,8 @@ async def resolve_attach_from(
 
     import base64 as _b64
 
+    for entry in items:
+        _check_source_allowed(entry)
     budget = _Budget(_get_cfg().attach_from_max_mb * 1024 * 1024)
     resolved: list[dict[str, Any]] = []
     for entry in items:

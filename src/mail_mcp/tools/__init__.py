@@ -1,7 +1,6 @@
 """MCP Tools definitions and handlers for IMAP operations."""
 
 import asyncio
-import base64
 import json
 import os
 import sqlite3
@@ -18,7 +17,8 @@ from ..extract import (
     page_ranges,
     parse_page_spec,
 )
-from ..smtp import Attachment, get_smtp_client
+from ..outbound import SEND_TOOLS, send_tools_enabled
+from ..smtp import get_smtp_client
 from ..smtp.operations import send_prepared
 from ..smtp.operations.send import _send_message
 from ..text import html_to_text, page_text
@@ -1446,6 +1446,8 @@ def get_all_tools() -> list[Tool]:
     if _DB_ENABLED:
         tools += get_db_tools()
     tools += get_transfer_tools()
+    if not send_tools_enabled():
+        tools = [t for t in tools if t.name not in SEND_TOOLS]
     return tools
 
 
@@ -1785,7 +1787,7 @@ async def handle_smtp_tool(name: str, arguments: dict) -> list[TextContent]:
     imap_client = get_imap_client()
     smtp_client = get_smtp_client()
 
-    from .. import compose
+    from .. import compose, outbound
     from ..operations import drafts as draft_ops
     from ..transfer import resolve_attach_from
 
@@ -1802,19 +1804,11 @@ async def handle_smtp_tool(name: str, arguments: dict) -> list[TextContent]:
         )
         return merged or None
 
-    def _to_attachments(dicts: list[dict] | None) -> list[Attachment] | None:
-        if not dicts:
-            return None
-        return [
-            Attachment(
-                filename=att["filename"],
-                content_type=att.get("content_type", "application/octet-stream"),
-                data=base64.b64decode(att["data_base64"]),
-            )
-            for att in dicts
-        ]
-
-    def _send(composed: compose.Composed) -> list[TextContent]:
+    if name in ("send_email", "send_reply", "send_forward"):
+        composed = outbound.compose_outgoing(
+            name, arguments, imap_client._ensure_connected, sender=sender, cfg=cfg
+        )
+        composed.attachments = (composed.attachments or []) + (await _attachment_dicts() or [])
         result, _message = send_prepared(
             smtp_client,
             sender=sender,
@@ -1825,74 +1819,10 @@ async def handle_smtp_tool(name: str, arguments: dict) -> list[TextContent]:
             subject=composed.subject,
             body_text=composed.body_text,
             body_html=composed.body_html,
-            attachments=_to_attachments(composed.attachments),
+            attachments=outbound.to_attachments(composed.attachments),
             headers=composed.headers,
         )
         return [TextContent(type="text", text=str(result))]
-
-    def _original(uid_key: str, mid_key: str):
-        connection = imap_client._ensure_connected()
-        folder = arguments.get("original_folder") or "INBOX"
-        uid = arguments.get(uid_key)
-        if uid is None:
-            mid = arguments.get(mid_key)
-            if not mid:
-                raise ValueError(f"{uid_key} or {mid_key} is required")
-            uid = compose.find_uid_by_message_id(connection, folder, mid)
-        return compose.fetch_original(connection, folder, int(uid))
-
-    if name == "send_email":
-        if not arguments.get("body_text") and not arguments.get("body_html"):
-            raise ValueError("body_text or body_html is required")
-        text, html = compose.assemble_bodies(
-            arguments.get("body_text"), arguments.get("body_html"), signature=signature, cfg=cfg
-        )
-        return _send(
-            compose.Composed(
-                to=arguments["to"],
-                cc=arguments.get("cc"),
-                bcc=arguments.get("bcc"),
-                subject=arguments["subject"],
-                body_text=text,
-                body_html=html,
-                attachments=await _attachment_dicts(),
-            )
-        )
-
-    elif name == "send_reply":
-        original = _original("original_uid", "reply_to_message_id")
-        return _send(
-            compose.compose_reply(
-                original,
-                own_address=sender,
-                body_text=arguments.get("body_text"),
-                body_html=arguments.get("body_html"),
-                reply_all=arguments.get("reply_all", False),
-                include_quote=arguments.get("quote_original", True),
-                signature=signature,
-                to=arguments.get("to"),
-                cc=arguments.get("cc"),
-                attachments=await _attachment_dicts(),
-                cfg=cfg,
-            )
-        )
-
-    elif name == "send_forward":
-        original = _original("original_uid", "original_message_id")
-        return _send(
-            compose.compose_forward(
-                original,
-                to=arguments["to"],
-                cc=arguments.get("cc"),
-                bcc=arguments.get("bcc"),
-                body_text=arguments.get("body_text"),
-                body_html=arguments.get("body_html"),
-                forward_attachments=arguments.get("forward_attachments", True),
-                attachments=await _attachment_dicts(),
-                signature=signature,
-                cfg=cfg,
-            )
-        )
 
     elif name == "send_draft":
         connection = imap_client._ensure_connected()

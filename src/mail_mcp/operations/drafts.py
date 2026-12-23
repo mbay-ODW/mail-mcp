@@ -42,6 +42,11 @@ _DRAFT_FOLDER_FALLBACKS: list[str] = [
 ]
 
 
+def _list_name(line: str) -> re.Match[str] | None:
+    """Mailbox name at the end of a LIST line, quoted or as a bare atom (both are valid)."""
+    return re.search(r'"([^"]+)"\s*$', line) or re.search(r'\s([^\s"]+)\s*$', line)
+
+
 def find_drafts_folder(connection, override: str | None = None) -> str:
     """Resolve the drafts folder for the connected IMAP account.
 
@@ -74,11 +79,11 @@ def find_drafts_folder(connection, override: str | None = None) -> str:
             # `SPECIAL-USE` flags appear inside the LIST response as e.g.
             #   * LIST (\HasNoChildren \Drafts) "/" "Drafts"
             if "\\Drafts" in decoded:
-                m = re.search(r'"([^"]+)"\s*$', decoded)
+                m = _list_name(decoded)
                 if m:
                     return m.group(1)
             # Also collect plain folder names for fallback below.
-            m_name = re.search(r'"([^"]+)"\s*$', decoded)
+            m_name = _list_name(decoded)
             if m_name:
                 available_folders.append(m_name.group(1))
 
@@ -476,7 +481,7 @@ def find_sent_folder(connection) -> str:
             decoded = (
                 entry.decode("utf-8", errors="replace") if isinstance(entry, bytes) else str(entry)
             )
-            m = re.search(r'"([^"]+)"\s*$', decoded)
+            m = _list_name(decoded)
             if not m:
                 continue
             if "\\Sent" in decoded:

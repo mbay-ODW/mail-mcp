@@ -183,10 +183,31 @@ class _Handler(socketserver.StreamRequestHandler):
                 self._send(f"{tag} NO mailbox is read-only\r\n".encode())
                 return False
             self._store(args, uid_mode)
+        elif cmd == "APPEND":
+            return self._append(tag, args)
+        elif cmd == "EXPUNGE":
+            box = self._box()
+            box.messages = [m for m in box.messages if "\\Deleted" not in m.flags]
         else:
             self._send(f"{tag} BAD unsupported {cmd}\r\n".encode())
             return False
         self._send(f"{tag} OK {cmd} completed\r\n".encode())
+        return False
+
+    def _append(self, tag: str, args: str) -> bool:
+        name = _unquote(_TOKEN.findall(args)[0])
+        size = int(re.search(r"\{(\d+)\}$", args).group(1))
+        flags = re.search(r"\(([^)]*)\)", args)
+        self._send(b"+ go ahead\r\n")
+        raw = self.rfile.read(size)
+        self.rfile.readline()
+        if name not in self.server.mailboxes:
+            self._send(f"{tag} NO no such mailbox\r\n".encode())
+            return False
+        uid = self.server.mailboxes[name].append(
+            raw, set(flags.group(1).split()) if flags else None
+        )
+        self._send(f"{tag} OK [APPENDUID 1 {uid}] APPEND completed\r\n".encode())
         return False
 
     def _box(self) -> Mailbox:
@@ -231,7 +252,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 if msg.uid not in _parse_set(tokens[i + 1], last):
                     return False
                 i += 2
-            elif key in ("FROM", "TO", "SUBJECT"):
+            elif key in ("FROM", "TO", "CC", "BCC", "SUBJECT"):
                 needle = _unquote(tokens[i + 1]).lower()
                 if needle not in str(parsed.get(key, "")).lower():
                     return False
@@ -309,7 +330,7 @@ class TestIMAPServer(socketserver.ThreadingTCPServer):
         self.lock = threading.RLock()
         self.log: list[str] = []
         self.mailboxes: dict[str, Mailbox] = {"INBOX": Mailbox(), "Sent": Mailbox()}
-        self._thread = threading.Thread(target=self.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True)
 
     @property
     def port(self) -> int:
