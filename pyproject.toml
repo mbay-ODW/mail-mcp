@@ -47,6 +47,10 @@ where = ["src"]
 line-length = 100
 target-version = "py310"
 
+[tool.ruff.format]
+# verbatim copy shared between the MCP servers, keep it byte-identical
+exclude = ["src/mail_mcp/oidc_guard.py"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B"]
 ignore = ["E501", "N818", "B904"]

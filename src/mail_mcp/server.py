@@ -20,6 +20,7 @@ from mcp.types import (
     TextContent,
 )
 
+from .oidc_guard import allowed_client_ids, check_introspection, looks_like_non_access_token
 from .outbound import check_tool_allowed, internal_routes
 from .tools import get_all_tools, handle_imap_tool, handle_smtp_tool
 
@@ -124,6 +125,12 @@ def _run_sse() -> None:
     oidc_introspection_url = os.getenv("OIDC_INTROSPECTION_URL", "")
     oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")
     oidc_client_secret = os.getenv("OIDC_CLIENT_SECRET", "")
+    # Tokens are only accepted when they were issued to one of these clients.
+    # Default: this server's own client. Without this check every active token
+    # of the issuer, whichever client it belongs to, would be let in.
+    oidc_allowed_clients = allowed_client_ids(
+        oidc_client_id, os.getenv("OIDC_ALLOWED_CLIENT_IDS", "")
+    )
 
     auth_configured = bool(mcp_api_key) or all(
         (oidc_introspection_url, oidc_client_id, oidc_client_secret)
@@ -163,24 +170,25 @@ def _run_sse() -> None:
             return False, "invalid_token"
         if oidc_introspection_url and oidc_client_id and oidc_client_secret:
             jwt_token = auth[7:]
+            if looks_like_non_access_token(jwt_token):
+                logging.warning("[auth] DENY: not an access token")
+                return False, "invalid_token"
             try:
                 async with httpx.AsyncClient() as client:
                     resp = await client.post(
                         oidc_introspection_url,
-                        data={"token": jwt_token},
+                        data={"token": jwt_token, "token_type_hint": "access_token"},
                         auth=(oidc_client_id, oidc_client_secret),
                         timeout=5.0,
                     )
-                    logging.debug(
-                        "Introspection HTTP %s body=%s",
-                        resp.status_code,
-                        resp.text[:500],
-                    )
-                    data = resp.json()
-                    active = data.get("active", False)
-                    logging.info("OIDC Introspection: active=%s", active)
-                    if active:
+                    if resp.status_code != 200:
+                        logging.warning("[auth] DENY: introspection HTTP %s", resp.status_code)
+                        return False, "invalid_token"
+                    ok, why = check_introspection(resp.json(), oidc_allowed_clients)
+                    if ok:
+                        logging.info("Auth OK: OIDC Introspection")
                         return True, None
+                    logging.warning("[auth] DENY: %s", why)
                     return False, "invalid_token"
             except Exception as e:
                 logging.error("Introspection fehlgeschlagen: %s", e)
@@ -217,6 +225,16 @@ def _run_sse() -> None:
         # Must return Response() – otherwise Starlette calls None() on disconnect
         # and logs "Exception in ASGI application" (MCP SDK ≥ 1.6 requirement)
         return Response()
+
+    async def handle_messages(scope, receive, send):
+        """The /messages/ endpoint carries the client's JSON-RPC calls for an SSE
+        session, so it needs the same check as every other route -- mounting
+        SseServerTransport.handle_post_message directly bypasses _is_authorized."""
+        ok, reason = await _is_authorized(Request(scope, receive=receive))
+        if not ok:
+            await _unauthorized(reason)(scope, receive, send)
+            return
+        await sse.handle_post_message(scope, receive, send)
 
     # Streamable-HTTP transport (current MCP spec). Stateful via
     # StreamableHTTPSessionManager – one `initialize` then many tool
@@ -272,7 +290,8 @@ def _run_sse() -> None:
             Route("/mcp", endpoint=handle_streamable_http, methods=["POST"]),
             # Classic SSE (Claude Desktop / older clients).
             Route("/sse", endpoint=handle_sse, methods=["GET"]),
-            Mount("/messages/", app=sse.handle_post_message),
+            Mount("/messages/", app=handle_messages),
+            # Guarded by their own token (MAIL_INTERNAL_TOKEN), not by _is_authorized.
             *internal_routes(),
         ],
         lifespan=lifespan,

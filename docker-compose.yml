@@ -23,6 +23,9 @@ services:
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
       - OIDC_CLIENT_ID=mail-geb-mcp
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
+      # Optional: Clients, deren Tokens angenommen werden (kommagetrennt).
+      # Leer = nur OIDC_CLIENT_ID; eine gesetzte Liste ersetzt den Standard.
+      # - OIDC_ALLOWED_CLIENT_IDS=${OIDC_ALLOWED_CLIENT_IDS:-}
       # Local email DB (SQLite + FTS5)
       - EMAIL_DB_ENABLED=${EMAIL_DB_ENABLED:-false}
       - EMAIL_DB_PATH=/data/mail.db
