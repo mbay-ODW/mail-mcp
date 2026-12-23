@@ -120,17 +120,30 @@ def _run_sse() -> None:
     from starlette.responses import Response
     from starlette.routing import Mount, Route
 
-    _start_db_syncer()
-
     mcp_api_key = os.getenv("MCP_API_KEY", "")
     oidc_introspection_url = os.getenv("OIDC_INTROSPECTION_URL", "")
     oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")
     oidc_client_secret = os.getenv("OIDC_CLIENT_SECRET", "")
 
+    auth_configured = bool(mcp_api_key) or all(
+        (oidc_introspection_url, oidc_client_id, oidc_client_secret)
+    )
+    # Fail closed: without any credentials configured the server must not start.
+    # ALLOW_NO_AUTH=true is only for local development.
+    if not auth_configured:
+        if os.getenv("ALLOW_NO_AUTH", "").lower() not in ("1", "true", "yes"):
+            raise SystemExit(
+                "[auth] Neither MCP_API_KEY nor a complete OIDC triple configured - "
+                "refusing to start (set ALLOW_NO_AUTH=true for local dev only)."
+            )
+        logging.warning("[auth] ALLOW_NO_AUTH set - ALL requests pass unauthenticated.")
+
+    _start_db_syncer()
+
     # Auth result: (ok, reason). reason ∈ {None, "no_header", "invalid_token"}.
     # See _unauthorized() for how each reason is translated to a 401 response.
     async def _is_authorized(request: Request) -> tuple[bool, str | None]:
-        if not mcp_api_key:
+        if not auth_configured:
             return True, None
         auth = request.headers.get("Authorization", "")
         logging.debug(
@@ -143,7 +156,7 @@ def _run_sse() -> None:
         )
         if not auth:
             return False, "no_header"
-        if auth == f"Bearer {mcp_api_key}":
+        if mcp_api_key and auth == f"Bearer {mcp_api_key}":
             logging.info("Auth OK: statischer Bearer Token")
             return True, None
         if not auth.startswith("Bearer "):
