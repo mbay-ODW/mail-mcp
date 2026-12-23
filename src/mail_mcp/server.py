@@ -20,6 +20,7 @@ from mcp.types import (
     TextContent,
 )
 
+from .outbound import check_tool_allowed, internal_routes
 from .tools import get_all_tools, handle_imap_tool, handle_smtp_tool
 
 _log_level = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -36,9 +37,17 @@ async def list_tools(
     return ListToolsResult(tools=get_all_tools())
 
 
+def _sent_folder() -> str:
+    from .client import get_imap_client
+    from .operations.drafts import find_sent_folder
+
+    return find_sent_folder(get_imap_client()._ensure_connected())
+
+
 async def _dispatch_tool(name: str, arguments: dict) -> list:
     """Handle tool calls. Errors stay plain text without isError on purpose."""
     try:
+        check_tool_allowed(name, arguments, _sent_folder)
         result = await handle_imap_tool(name, arguments)
         if result is not None:
             return result
@@ -251,6 +260,7 @@ def _run_sse() -> None:
             # Classic SSE (Claude Desktop / older clients).
             Route("/sse", endpoint=handle_sse, methods=["GET"]),
             Mount("/messages/", app=sse.handle_post_message),
+            *internal_routes(),
         ],
         lifespan=lifespan,
     )

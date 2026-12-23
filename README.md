@@ -576,3 +576,15 @@ SMTP errors include specific exception types:
 ## License
 
 MIT
+
+## Splitting off sending
+
+Mail content is written by strangers, so a connector that reads mail is safer if it cannot send.
+
+| Variable | Effect |
+|---|---|
+| `MAIL_SEND_TOOLS=false` | Hides and refuses `send_*`; tools can no longer write to the Sent folder |
+| `MAIL_INTERNAL_TOKEN` | Enables `POST /internal/outbound` and `/internal/known` for a separate sending service (min. 32 characters). Do not route `/internal` publicly |
+| `MAIL_OWN_ADDRESSES` | Additional own sender addresses (comma list), for the "written to before" check |
+| `ATTACH_SOURCES` | Allowed `attach_from` sources, e.g. `nextcloud,paperless` (default: all) |
+| `ATTACH_NEXTCLOUD_ROOTS` | Allowed Nextcloud folders (comma list, default: all) |

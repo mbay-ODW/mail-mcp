@@ -229,3 +229,10 @@ def test_delete_draft_marks_deleted_and_expunges():
     assert result["deleted"] is True
     conn.uid.assert_any_call("STORE", "42", "+FLAGS.SILENT", "(\\Deleted)")
     conn.expunge.assert_called_once()
+
+
+def test_folder_names_may_be_unquoted():
+    conn = MagicMock()
+    conn.list.return_value = ("OK", [b'(\\Sent) "." INBOX.Raus', b'(\\Drafts) "." "INBOX.Neu"'])
+    assert drafts.find_sent_folder(conn) == "INBOX.Raus"
+    assert drafts.find_drafts_folder(conn) == "INBOX.Neu"
