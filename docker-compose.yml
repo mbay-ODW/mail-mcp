@@ -19,7 +19,7 @@ services:
       - SMTP_SSL=${SMTP_SSL:-true}
       - SMTP_STARTTLS=${SMTP_STARTTLS:-false}
       # Auth
-      - MCP_API_KEY=${MCP_API_KEY}
+      - MCP_API_KEY=${MCP_API_KEY:?MCP_API_KEY is not set}
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
       - OIDC_CLIENT_ID=mail-geb-mcp
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
