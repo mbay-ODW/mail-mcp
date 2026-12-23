@@ -370,6 +370,16 @@ async def handle_known(payload: dict) -> dict[str, Any]:
     return {"known": await anyio.to_thread.run_sync(run)}
 
 
+async def handle_files(payload: dict) -> dict[str, Any]:
+    """``{"attach_from": [...]}`` → ``{"files": [...]}``, for messages on other channels.
+
+    Same sources and limits (``ATTACH_*``) as for mail attachments.
+    """
+    from .transfer import resolve_attach_from
+
+    return {"files": await resolve_attach_from(payload.get("attach_from"))}
+
+
 def internal_routes() -> list:
     """Starlette routes, empty unless ``MAIL_INTERNAL_TOKEN`` is set."""
     import hmac
@@ -401,4 +411,5 @@ def internal_routes() -> list:
     return [
         Route("/internal/outbound", endpoint(handle_outbound), methods=["POST"]),
         Route("/internal/known", endpoint(handle_known), methods=["POST"]),
+        Route("/internal/files", endpoint(handle_files), methods=["POST"]),
     ]
