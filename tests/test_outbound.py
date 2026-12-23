@@ -240,3 +240,19 @@ async def test_attach_limits(monkeypatch):
         await transfer.resolve_attach_from(
             [{"source": "nextcloud", "path": "Projekte/../Privat/x"}]
         )
+
+
+def test_files_for_other_channels_obey_the_limits(world, monkeypatch):
+    def post(entry, **header):
+        return world.http.post("/internal/files", json={"attach_from": [entry]}, headers=header)
+
+    async def fake(path, budget):
+        return {"filename": path.rsplit("/", 1)[-1], "content_type": "text/plain", "data": b"x"}
+
+    monkeypatch.setattr(transfer, "download_from_nextcloud", fake)
+    monkeypatch.setenv("ATTACH_NEXTCLOUD_ROOTS", "Projekte")
+    ok = {"source": "nextcloud", "path": "Projekte/a.txt"}
+    assert post(ok).json()["files"][0]["data_base64"] == "eA=="
+    assert post(ok, Authorization="Bearer falsch").status_code == 401
+    r = post({"source": "nextcloud", "path": "Privat/a.txt"})
+    assert r.status_code == 422 and "nur aus" in r.json()["error"]
