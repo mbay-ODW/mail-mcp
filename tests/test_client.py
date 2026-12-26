@@ -1,5 +1,6 @@
 """Tests for IMAP client."""
 
+import ssl
 from unittest.mock import Mock, patch
 
 import pytest
@@ -44,10 +45,12 @@ class TestIMAPClient:
 
         client.connect()
 
-        mock_imap_ssl.assert_called_once_with(
-            host="imap.example.com",
-            port=993,
-        )
+        mock_imap_ssl.assert_called_once()
+        kwargs = mock_imap_ssl.call_args.kwargs
+        assert kwargs["host"] == "imap.example.com"
+        assert kwargs["port"] == 993
+        assert kwargs["ssl_context"].verify_mode == ssl.CERT_REQUIRED
+        assert kwargs["ssl_context"].check_hostname is True
         mock_conn.login.assert_called_once_with("test@example.com", "password")
 
     def test_disconnect(self, client):

@@ -18,6 +18,8 @@ services:
       - SMTP_PORT=${SMTP_PORT:-465}
       - SMTP_SSL=${SMTP_SSL:-true}
       - SMTP_STARTTLS=${SMTP_STARTTLS:-false}
+      # Optional: PEM file (mounted) with additional trusted certificates
+      - MAIL_TLS_CA_FILE=${MAIL_TLS_CA_FILE:-}
       # Auth
       - MCP_API_KEY=${MCP_API_KEY:?MCP_API_KEY is not set}
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
