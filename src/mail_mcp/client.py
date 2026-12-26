@@ -4,6 +4,7 @@ import base64
 import email
 import imaplib
 import re
+import ssl
 import threading
 from datetime import datetime
 from email.policy import default
@@ -11,6 +12,7 @@ from typing import Any
 
 from .config import IMAPConfig
 from .text import html_to_text
+from .tls import client_context
 
 # IMAP status constants
 IMAP_OK = (b"OK", "OK")
@@ -31,6 +33,7 @@ class IMAPClient:
                 self._connection = imaplib.IMAP4_SSL(
                     host=self.config.host,
                     port=self.config.port,
+                    ssl_context=client_context(),
                 )
             else:
                 self._connection_plain = imaplib.IMAP4(
@@ -40,6 +43,10 @@ class IMAPClient:
                 self._connection = self._connection_plain
 
             self._connection.login(self.config.user, self.config.password)
+        except ssl.SSLCertVerificationError as e:
+            raise Exception(
+                f"IMAP TLS certificate of {self.config.host} could not be verified: {e.verify_message}"
+            )
         except imaplib.IMAP4.error as e:
             raise Exception(f"IMAP connection failed: {str(e)}")
 

@@ -5,6 +5,7 @@ import smtplib
 import socket
 from dataclasses import dataclass
 
+from ..tls import client_context
 from .errors import (
     SMTPAuthError,
     SMTPConnectionError,
@@ -76,6 +77,7 @@ class SMTPClient:
                     self.config.host,
                     self.config.port,
                     timeout=30,
+                    context=client_context(),
                 )
             else:
                 # 普通模式 (需要 STARTTLS)
@@ -86,7 +88,7 @@ class SMTPClient:
                 )
                 # 启用 STARTTLS
                 if self.config.starttls:
-                    self._connection.starttls()
+                    self._connection.starttls(context=client_context())
 
             # 登录
             if self.config.user and self.config.password:

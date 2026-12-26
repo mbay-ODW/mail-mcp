@@ -53,6 +53,11 @@ Configure via environment variables:
 | `EMAIL_PASSWORD` | Email password (same as IMAP) | - |
 | `SMTP_SSL` | Use SSL/TLS (port 465) | `true` |
 | `SMTP_STARTTLS` | Use STARTTLS (port 587) | `false` |
+| `MAIL_TLS_CA_FILE` | PEM file with additional trusted certificates (private CA) | - |
+
+IMAP and SMTP verify the server certificate and its host name on every TLS connection. `IMAP_HOST` and
+`SMTP_HOST` must therefore be a name the certificate is issued for (the provider's own host name, not an alias
+of your domain that only points to it). There is no switch to turn verification off.
 
 ### Sender, Signature, Attachments
 
